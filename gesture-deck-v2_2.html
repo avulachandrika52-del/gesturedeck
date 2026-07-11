@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Gesture Deck — control media with your hand</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<style>
+  :root{
+    --ink:#0d0f0c; --paper:#f2efe4; --signal:#c8ff4d; --signal-dim:#8fae3a;
+    --wire:#3a3f33; --panel:#161810; --danger:#ff5d4d; --spotify:#1ed760;
+    --mono:'JetBrains Mono','SFMono-Regular',Consolas,monospace;
+    --display:'Space Grotesk','Arial Narrow',sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background: radial-gradient(circle at 15% 10%, #1a1d13 0%, transparent 45%), var(--ink);
+    color:var(--paper); font-family:var(--mono); min-height:100vh; padding:24px 16px 60px;
+  }
+  .wrap{max-width:1180px;margin:0 auto;}
+  header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid var(--wire);padding-bottom:16px;margin-bottom:22px;flex-wrap:wrap;gap:12px;}
+  .brand{font-family:var(--display);font-weight:700;font-size:clamp(24px,4vw,42px);letter-spacing:-0.02em;text-transform:uppercase;line-height:0.95;}
+  .brand span{color:var(--signal);}
+  .brand small{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:0.13em;color:#8b8f7f;text-transform:uppercase;margin-top:6px;font-weight:400;}
+  .status{font-size:11px;text-transform:uppercase;letter-spacing:0.1em;display:flex;align-items:center;gap:8px;color:#8b8f7f;}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--danger);flex-shrink:0;transition:background .2s;}
+  .dot.live{background:var(--signal);box-shadow:0 0 8px var(--signal);}
+
+  .grid{display:grid;grid-template-columns:1.1fr 0.9fr;gap:18px;}
+  @media (max-width:880px){ .grid{grid-template-columns:1fr;} body{padding:16px 12px 50px;} }
+
+  .panel{background:var(--panel);border:1px solid var(--wire);padding:16px;position:relative;}
+  .panel-label{font-size:10px;letter-spacing:0.13em;text-transform:uppercase;color:var(--signal-dim);margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;}
+
+  .stage{position:relative;width:100%;aspect-ratio:4/3;background:#000;overflow:hidden;border:1px solid var(--wire);}
+  .stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);}
+  #camview{transition:transform .06s linear;transform-origin:center;}
+  .hud{position:absolute;left:8px;bottom:8px;font-size:10.5px;color:var(--signal);background:rgba(0,0,0,0.6);padding:5px 9px;border:1px solid var(--wire);letter-spacing:0.05em;text-transform:uppercase;pointer-events:none;max-width:calc(100% - 16px);}
+  .hud b{color:var(--paper);}
+  .debug{position:absolute;right:8px;top:8px;font-size:10px;color:#8b8f7f;background:rgba(0,0,0,0.6);padding:5px 8px;border:1px solid var(--wire);line-height:1.5;}
+
+  .calib-overlay{position:absolute;inset:0;background:rgba(0,0,0,0.82);display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;z-index:5;}
+  .calib-overlay.show{display:flex;}
+  .calib-step{font-family:var(--display);font-size:22px;color:var(--signal);text-transform:uppercase;margin-bottom:10px;}
+  .calib-sub{font-size:12px;color:#c9ccbe;margin-bottom:18px;max-width:300px;}
+  .calib-bar{width:200px;height:6px;background:#333;border:1px solid var(--wire);overflow:hidden;}
+  .calib-bar-fill{height:100%;width:0%;background:var(--signal);transition:width .05s linear;}
+
+  .btnrow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
+  button{font-family:var(--mono);background:transparent;border:1px solid var(--wire);color:var(--paper);padding:9px 14px;font-size:11.5px;text-transform:uppercase;letter-spacing:0.07em;cursor:pointer;transition:all .15s;}
+  button:hover{border-color:var(--signal);color:var(--signal);}
+  button.primary{background:var(--signal);color:var(--ink);border-color:var(--signal);font-weight:700;}
+  button.primary:hover{background:var(--paper);border-color:var(--paper);}
+  button.spotify{border-color:var(--spotify);color:var(--spotify);}
+  button.spotify:hover{background:var(--spotify);color:var(--ink);}
+  button:disabled{opacity:0.35;cursor:not-allowed;}
+
+  .file-row{display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap;}
+  input[type=file],input[type=text]{font-family:var(--mono);font-size:11px;color:var(--paper);background:#000;border:1px solid var(--wire);padding:8px;max-width:100%;}
+  input[type=text]{width:100%;}
+
+  .tabs{display:flex;gap:6px;margin-bottom:14px;}
+  .tab{flex:1;text-align:center;padding:8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--wire);cursor:pointer;color:#8b8f7f;}
+  .tab.active{color:var(--paper);border-color:var(--signal);background:#1c1f14;}
+
+  .target-pane{display:none;}
+  .target-pane.active{display:block;}
+
+  .track-name{font-size:12.5px;color:var(--paper);word-break:break-all;margin-bottom:10px;}
+  .track-name.empty{color:#6c6f61;font-style:italic;}
+
+  .meter-row{display:flex;align-items:center;gap:10px;margin-bottom:10px;}
+  .meter-label{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:#8b8f7f;width:60px;flex-shrink:0;}
+  .meter{flex:1;height:8px;background:#000;border:1px solid var(--wire);position:relative;overflow:hidden;}
+  .meter-fill{position:absolute;left:0;top:0;bottom:0;width:0%;background:linear-gradient(90deg,var(--signal-dim),var(--signal));transition:width .08s linear;}
+  .meter-val{width:40px;text-align:right;font-size:11px;color:var(--paper);flex-shrink:0;}
+
+  .gesture-list{list-style:none;margin:0;padding:0;font-size:12px;display:flex;flex-direction:column;gap:10px;}
+  .gesture-list li{display:flex;gap:10px;align-items:flex-start;padding-bottom:10px;border-bottom:1px solid #23261c;}
+  .gesture-list li:last-child{border-bottom:none;padding-bottom:0;}
+  .glyph{font-family:var(--display);font-size:18px;font-weight:700;color:var(--signal);width:32px;flex-shrink:0;text-align:center;border:1px solid var(--wire);padding:5px 0;}
+  .gdesc b{display:block;color:var(--paper);text-transform:uppercase;font-size:10.5px;letter-spacing:.05em;margin-bottom:2px;}
+  .gdesc span{color:#8b8f7f;font-size:11px;line-height:1.4;}
+
+  .active-flag{display:inline-block;margin-left:6px;font-size:9px;padding:2px 6px;background:var(--signal);color:var(--ink);letter-spacing:.06em;opacity:0;transition:opacity .15s;}
+  .active-flag.show{opacity:1;}
+
+  .redirect-box{background:#000;border:1px dashed var(--wire);padding:8px 10px;font-size:10.5px;color:var(--signal-dim);word-break:break-all;margin:8px 0;cursor:pointer;}
+  .hint{font-size:10.5px;color:#6c6f61;line-height:1.5;margin-top:6px;}
+  .spotify-status{font-size:11px;color:#8b8f7f;margin-top:8px;}
+  .spotify-status.connected{color:var(--spotify);}
+
+  footer{margin-top:22px;font-size:11px;color:#5f6353;line-height:1.65;border-top:1px solid var(--wire);padding-top:14px;}
+  a{color:var(--signal-dim);}
+  ol{padding-left:18px;margin:6px 0;}
+  ol li{margin-bottom:4px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brand">Gesture<span>Deck</span><small>Hand-tracked media control — runs locally in your browser</small></div>
+    <div class="status"><span class="dot" id="liveDot"></span><span id="statusText">Camera off</span></div>
+  </header>
+
+  <div class="grid">
+
+    <div class="panel">
+      <div class="panel-label"><span>Camera / Tracking</span><span id="fpsLabel">—</span></div>
+      <div class="stage">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="camview"></canvas>
+        <div class="hud">Gesture: <b id="gestureLabel">none</b></div>
+        <div class="debug" id="debugBox">curl —<br>pinch —</div>
+        <div class="calib-overlay" id="calibOverlay">
+          <div class="calib-step" id="calibStepTitle">Make a fist</div>
+          <div class="calib-sub" id="calibStepSub">Hold a tight fist in front of the camera</div>
+          <div class="calib-bar"><div class="calib-bar-fill" id="calibBarFill"></div></div>
+        </div>
+      </div>
+      <div class="btnrow">
+        <button class="primary" id="startBtn">Start camera</button>
+        <button id="stopBtn" disabled>Stop</button>
+        <button id="calibBtn" disabled>Calibrate my hand</button>
+      </div>
+      <div class="hint">Calibration takes ~6 seconds and fixes most "gesture not recognized" issues — it learns your hand's actual pinch and fist range instead of guessing.</div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-label"><span>Deck</span></div>
+
+      <div class="tabs">
+        <div class="tab active" data-target="local">Local file</div>
+        <div class="tab" data-target="spotify">Spotify</div>
+      </div>
+
+      <div class="target-pane active" id="pane-local">
+        <div class="file-row">
+          <input type="file" id="fileInput" accept="audio/*,video/*">
+        </div>
+        <audio id="player" style="display:none;"></audio>
+        <div class="track-name empty" id="trackName">No track loaded — choose an audio or video file above</div>
+        <div class="btnrow">
+          <button id="playBtn">▶ Play / Pause</button>
+        </div>
+      </div>
+
+      <div class="target-pane" id="pane-spotify">
+        <div class="hint" style="margin-top:0;">
+          One-time setup (2 min): create a free app at
+          <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>,
+          paste the Client ID below, then add this exact Redirect URI in that app's settings:
+        </div>
+        <div class="redirect-box" id="redirectBox" title="Click to copy">loading…</div>
+        <input type="text" id="clientIdInput" placeholder="Paste your Spotify Client ID here">
+        <div class="btnrow">
+          <button class="spotify" id="spotifyConnectBtn">Connect Spotify</button>
+        </div>
+        <div class="spotify-status" id="spotifyStatus">Not connected</div>
+        <div class="hint">Once connected, gestures control whatever device is currently active in your Spotify account — including the Spotify app on your phone — as long as something is playing or paused-but-active there.</div>
+      </div>
+
+      <div style="margin-top:18px;padding-top:14px;border-top:1px dashed var(--wire);">
+        <div class="meter-row">
+          <div class="meter-label">Volume</div>
+          <div class="meter"><div class="meter-fill" id="volFill"></div></div>
+          <div class="meter-val" id="volVal">70%</div>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label">Zoom</div>
+          <div class="meter"><div class="meter-fill" id="zoomFill"></div></div>
+          <div class="meter-val" id="zoomVal">1.0x</div>
+        </div>
+        <div class="btnrow"><button id="resetBtn">Reset zoom</button></div>
+      </div>
+
+      <div style="margin-top:18px;">
+        <div class="panel-label" style="margin-bottom:10px;"><span>Gesture map</span></div>
+        <ul class="gesture-list">
+          <li><div class="glyph">✊</div><div class="gdesc"><b>Closed fist <span class="active-flag" id="flagFist">FIRING</span></b><span>Toggles play / pause on whichever tab is active (Local file or Spotify).</span></div></li>
+          <li><div class="glyph">🤏→🖐</div><div class="gdesc"><b>Spread <span class="active-flag" id="flagSpread">FIRING</span></b><span>Widen thumb and index finger apart. Volume rises, camera view zooms in.</span></div></li>
+          <li><div class="glyph">🖐→🤏</div><div class="gdesc"><b>Pinch</b><span>Bring thumb and index finger together. Volume falls, camera zooms out.</span></div></li>
+          <li><div class="glyph">👉</div><div class="gdesc"><b>Swipe right <span class="active-flag" id="flagSwipeR">FIRING</span></b><span>Move your open hand quickly rightward. Next track (Spotify) or +10s (local file).</span></div></li>
+          <li><div class="glyph">👈</div><div class="gdesc"><b>Swipe left <span class="active-flag" id="flagSwipeL">FIRING</span></b><span>Move your open hand quickly leftward. Previous track (Spotify) or -10s (local file).</span></div></li>
+          <li><div class="glyph">🖐⏸</div><div class="gdesc"><b>Hold open palm <span class="active-flag" id="flagMute">FIRING</span></b><span>Keep your hand open and still for about a second. Toggles mute.</span></div></li>
+        </ul>
+      </div>
+    </div>
+
+  </div>
+
+  <footer>
+    Hand tracking runs on-device via MediaPipe Hands — your video never leaves your machine. Spotify control uses Spotify's official Web API directly from your browser — your login never touches any third-party server either.
+    <br><br>
+    <b>To use this on your phone:</b> phones block camera access on files opened directly, so host this page somewhere with https first. Easiest free option: create a public GitHub repo, upload this file, turn on GitHub Pages in the repo settings, then open the resulting <code>https://yourname.github.io/...</code> link on your phone's browser. That same link also becomes your Spotify Redirect URI above.
+  </footer>
+</div>
+
+<script>
+/* ---------------- Tabs ---------------- */
+document.querySelectorAll('.tab').forEach(tab=>{
+  tab.addEventListener('click', ()=>{
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+    document.querySelectorAll('.target-pane').forEach(p=>p.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('pane-'+tab.dataset.target).classList.add('active');
+    controlTarget = tab.dataset.target;
+  });
+});
+let controlTarget = 'local';
+
+/* ---------------- Core elements ---------------- */
+const videoEl = document.getElementById('webcam');
+const canvasEl = document.getElementById('camview');
+const ctx = canvasEl.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const calibBtn = document.getElementById('calibBtn');
+const liveDot = document.getElementById('liveDot');
+const statusText = document.getElementById('statusText');
+const gestureLabel = document.getElementById('gestureLabel');
+const fpsLabel = document.getElementById('fpsLabel');
+const debugBox = document.getElementById('debugBox');
+
+const player = document.getElementById('player');
+const fileInput = document.getElementById('fileInput');
+const trackName = document.getElementById('trackName');
+const playBtn = document.getElementById('playBtn');
+const resetBtn = document.getElementById('resetBtn');
+
+const volFill = document.getElementById('volFill');
+const volVal = document.getElementById('volVal');
+const zoomFill = document.getElementById('zoomFill');
+const zoomVal = document.getElementById('zoomVal');
+const flagFist = document.getElementById('flagFist');
+const flagSpread = document.getElementById('flagSpread');
+
+let camera=null, hands=null, running=false;
+let volume=0.7, zoom=1.0;
+const ZOOM_MIN=1.0, ZOOM_MAX=2.6;
+player.volume = volume;
+updateMeters();
+
+fileInput.addEventListener('change',(e)=>{
+  const f=e.target.files[0]; if(!f) return;
+  player.src = URL.createObjectURL(f);
+  trackName.textContent = f.name; trackName.classList.remove('empty');
+  player.load();
+});
+playBtn.addEventListener('click', ()=>togglePlay());
+resetBtn.addEventListener('click', ()=>{ zoom=1.0; applyZoom(); });
+
+function togglePlay(){
+  if(controlTarget==='spotify'){ spotifyTogglePlay(); return; }
+  if(!player.src) return;
+  if(player.paused) player.play(); else player.pause();
+}
+function updateMeters(){
+  volFill.style.width=(volume*100)+'%'; volVal.textContent=Math.round(volume*100)+'%';
+  const zp=((zoom-ZOOM_MIN)/(ZOOM_MAX-ZOOM_MIN))*100;
+  zoomFill.style.width=zp+'%'; zoomVal.textContent=zoom.toFixed(1)+'x';
+}
+function applyVolume(){
+  volume=Math.max(0,Math.min(1,volume));
+  if(controlTarget==='local') player.volume=volume;
+  else spotifySetVolumeThrottled(Math.round(volume*100));
+  updateMeters();
+}
+function applyZoom(){
+  zoom=Math.max(ZOOM_MIN,Math.min(ZOOM_MAX,zoom));
+  canvasEl.style.transform=`scaleX(-1) scale(${zoom})`;
+  updateMeters();
+}
+
+/* ---------------- Calibration ---------------- */
+let calib = JSON.parse(localStorage.getItem('gd_calib') || 'null') || {
+  fistCurl: 0.92,   // curl ratio threshold, lower = tighter fist
+  pinchMin: 0.35,   // normalized thumb-index distance when pinched closed
+  pinchMax: 1.15    // normalized thumb-index distance when hand open/spread
+};
+
+const calibOverlay = document.getElementById('calibOverlay');
+const calibStepTitle = document.getElementById('calibStepTitle');
+const calibStepSub = document.getElementById('calibStepSub');
+const calibBarFill = document.getElementById('calibBarFill');
+
+async function runCalibration(){
+  const steps = [
+    {title:'Make a fist', sub:'Curl all fingers tight and hold still', ms:2200, collect:'fist'},
+    {title:'Pinch closed', sub:'Touch thumb and index fingertip together', ms:2200, collect:'pinchMin'},
+    {title:'Spread wide open', sub:'Open your hand fully, fingers spread', ms:2200, collect:'pinchMax'}
+  ];
+  calibOverlay.classList.add('show');
+  const samples = {fist:[], pinchMin:[], pinchMax:[]};
+  for(const step of steps){
+    calibStepTitle.textContent = step.title;
+    calibStepSub.textContent = step.sub;
+    const start = performance.now();
+    while(performance.now()-start < step.ms){
+      calibBarFill.style.width = (((performance.now()-start)/step.ms)*100)+'%';
+      if(lastLandmarks){
+        const m = measure(lastLandmarks);
+        if(step.collect==='fist') samples.fist.push(m.curl);
+        else if(step.collect==='pinchMin') samples.pinchMin.push(m.pinch);
+        else samples.pinchMax.push(m.pinch);
+      }
+      await new Promise(r=>setTimeout(r,30));
+    }
+  }
+  calibOverlay.classList.remove('show');
+  const avg = arr => arr.length ? arr.reduce((a,b)=>a+b,0)/arr.length : null;
+  const fistAvg = avg(samples.fist);
+  const pinchMinAvg = avg(samples.pinchMin);
+  const pinchMaxAvg = avg(samples.pinchMax);
+  if(fistAvg!=null) calib.fistCurl = fistAvg*1.12; // small margin above the tightest curl seen
+  if(pinchMinAvg!=null) calib.pinchMin = pinchMinAvg*1.15;
+  if(pinchMaxAvg!=null) calib.pinchMax = pinchMaxAvg*0.9;
+  localStorage.setItem('gd_calib', JSON.stringify(calib));
+  statusText.textContent = 'Calibrated — tracking live';
+}
+calibBtn.addEventListener('click', runCalibration);
+
+/* ---------------- Gesture math ---------------- */
+function dist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y, (a.z||0)-(b.z||0)); }
+
+function measure(lm){
+  const wrist = lm[0];
+  const handSize = dist(lm[0], lm[9]) || 0.2;
+  const tips=[8,12,16,20], pips=[6,10,14,18];
+  let ratios=[];
+  for(let i=0;i<4;i++){
+    ratios.push(dist(lm[tips[i]],wrist) / dist(lm[pips[i]],wrist));
+  }
+  const curl = ratios.reduce((a,b)=>a+b,0)/ratios.length;
+  const pinch = dist(lm[4], lm[8]) / handSize;
+  return {curl, pinch, handSize};
+}
+
+let lastLandmarks = null;
+let fistBuffer = [];
+let lastFistTime = 0;
+let lastGestureTime = 0;
+let smoothedPinch = null;
+
+let wristHistory = [];       // {x,t} for swipe detection
+let lastSwipeTime = 0;
+let muted = false;
+let volumeBeforeMute = 0.7;
+let stillStartTime = null;   // for open-palm-hold mute detection
+let lastMuteTime = 0;
+
+const flagSwipeR = document.getElementById('flagSwipeR');
+const flagSwipeL = document.getElementById('flagSwipeL');
+const flagMute = document.getElementById('flagMute');
+
+function toggleMute(){
+  muted = !muted;
+  if(muted){
+    volumeBeforeMute = volume;
+    if(controlTarget==='local') player.volume = 0;
+    else spotifyApi('/volume','PUT','?volume_percent=0');
+  } else {
+    volume = volumeBeforeMute;
+    if(controlTarget==='local') player.volume = volume;
+    else spotifyApi('/volume','PUT',`?volume_percent=${Math.round(volume*100)}`);
+  }
+  updateMeters();
+}
+
+function skipForward(){
+  if(controlTarget==='spotify') spotifyApi('/next','POST');
+  else if(player.src) player.currentTime = Math.min((player.duration||1e9), player.currentTime + 10);
+}
+function skipBackward(){
+  if(controlTarget==='spotify') spotifyApi('/previous','POST');
+  else if(player.src) player.currentTime = Math.max(0, player.currentTime - 10);
+}
+
+function onResults(results){
+  canvasEl.width = videoEl.videoWidth || 640;
+  canvasEl.height = videoEl.videoHeight || 480;
+  let label='none';
+  flagFist.classList.remove('show');
+  flagSpread.classList.remove('show');
+
+  if(results.multiHandLandmarks && results.multiHandLandmarks.length>0){
+    const lm = results.multiHandLandmarks[0];
+    lastLandmarks = lm;
+    const m = measure(lm);
+    debugBox.innerHTML = `curl ${m.curl.toFixed(2)}<br>pinch ${m.pinch.toFixed(2)}`;
+
+    if(smoothedPinch===null) smoothedPinch=m.pinch;
+    smoothedPinch = smoothedPinch*0.7 + m.pinch*0.3;
+
+    const isFistNow = m.curl < calib.fistCurl;
+    fistBuffer.push(isFistNow);
+    if(fistBuffer.length>6) fistBuffer.shift();
+    const fistVote = fistBuffer.filter(Boolean).length >= 4;
+
+    const now = performance.now();
+    if(fistVote){
+      label='fist';
+      if(now-lastFistTime > 900){
+        togglePlay(); lastFistTime=now; flagFist.classList.add('show');
+        fistBuffer = [];
+      }
+    } else {
+      const t = clamp01((smoothedPinch - calib.pinchMin) / (calib.pinchMax - calib.pinchMin));
+      const targetVol = t;
+      const targetZoom = ZOOM_MIN + t*(ZOOM_MAX-ZOOM_MIN);
+      if(now-lastGestureTime>16){
+        const dVol = targetVol - volume;
+        if(Math.abs(dVol) > 0.0025){
+          volume += dVol*0.25; applyVolume();
+          if(dVol>0){ label='spreading (vol/zoom up)'; flagSpread.classList.add('show'); }
+          else label='pinching (vol/zoom down)';
+        }
+        const dZoom = targetZoom - zoom;
+        if(Math.abs(dZoom) > 0.004){ zoom += dZoom*0.25; applyZoom(); }
+        lastGestureTime = now;
+      }
+
+      // hand is open (not fisted) here — check swipe and still-hold-mute
+      const wristX = lm[0].x;
+      wristHistory.push({x: wristX, t: now});
+      wristHistory = wristHistory.filter(p => now - p.t < 400);
+      if(wristHistory.length >= 3 && now - lastSwipeTime > 700){
+        const oldest = wristHistory[0];
+        const rawDx = wristX - oldest.x;
+        const screenDx = -rawDx; // account for mirrored display
+        if(Math.abs(screenDx) > 0.16){
+          if(screenDx > 0){ skipForward(); label='swipe right (next)'; flagSwipeR.classList.add('show'); }
+          else { skipBackward(); label='swipe left (previous)'; flagSwipeL.classList.add('show'); }
+          lastSwipeTime = now;
+          wristHistory = [];
+        }
+      }
+
+      // still-hold detection for mute: hand open, low movement, sustained
+      const isSpread = m.pinch > (calib.pinchMin + (calib.pinchMax-calib.pinchMin)*0.7);
+      const movement = wristHistory.length >= 2 ? Math.abs(wristX - wristHistory[wristHistory.length-2].x) : 1;
+      if(isSpread && movement < 0.01){
+        if(stillStartTime === null) stillStartTime = now;
+        else if(now - stillStartTime > 1200 && now - lastMuteTime > 1500){
+          toggleMute(); lastMuteTime = now; stillStartTime = null;
+          flagMute.classList.add('show');
+          label = muted ? 'muted' : 'unmuted';
+        }
+      } else {
+        stillStartTime = null;
+      }
+    }
+    drawSkeleton(lm);
+  } else {
+    lastLandmarks = null;
+  }
+  gestureLabel.textContent = label;
+}
+function clamp01(v){ return Math.max(0,Math.min(1,v)); }
+
+function drawSkeleton(lm){
+  const w=canvasEl.width,h=canvasEl.height;
+  ctx.clearRect(0,0,w,h);
+  const connections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+  ctx.strokeStyle='rgba(200,255,77,0.85)'; ctx.lineWidth=2;
+  connections.forEach(([a,b])=>{ ctx.beginPath(); ctx.moveTo(lm[a].x*w,lm[a].y*h); ctx.lineTo(lm[b].x*w,lm[b].y*h); ctx.stroke(); });
+  ctx.fillStyle='#f2efe4';
+  lm.forEach(p=>{ ctx.beginPath(); ctx.arc(p.x*w,p.y*h,3,0,Math.PI*2); ctx.fill(); });
+}
+
+/* ---------------- Camera lifecycle ---------------- */
+async function startCamera(){
+  hands = new Hands({locateFile:(f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+  hands.setOptions({maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.7, minTrackingConfidence:0.6});
+  hands.onResults(onResults);
+  camera = new Camera(videoEl, {
+    onFrame: async ()=>{ await hands.send({image: videoEl}); },
+    width: 640, height: 480,
+    facingMode: 'user'
+  });
+  await camera.start();
+  running=true; liveDot.classList.add('live'); statusText.textContent='Tracking live';
+  startBtn.disabled=true; stopBtn.disabled=false; calibBtn.disabled=false;
+  let frames=0,last=performance.now();
+  (function tick(){ if(!running) return; frames++; const now=performance.now();
+    if(now-last>1000){ fpsLabel.textContent=frames+' fps'; frames=0; last=now; }
+    requestAnimationFrame(tick); })();
+}
+function stopCamera(){
+  running=false; if(camera) camera.stop();
+  const stream=videoEl.srcObject; if(stream) stream.getTracks().forEach(t=>t.stop());
+  videoEl.srcObject=null; liveDot.classList.remove('live'); statusText.textContent='Camera off';
+  gestureLabel.textContent='none'; startBtn.disabled=false; stopBtn.disabled=true; calibBtn.disabled=true;
+}
+startBtn.addEventListener('click', ()=>{
+  statusText.textContent='Requesting camera…';
+  startCamera().catch(err=>{ statusText.textContent='Camera error — check permissions'; console.error(err); });
+});
+stopBtn.addEventListener('click', stopCamera);
+
+/* ---------------- Spotify (Authorization Code + PKCE, client-side only) ---------------- */
+const SPOTIFY_SCOPES = 'user-modify-playback-state user-read-playback-state user-read-currently-playing';
+const redirectUri = window.location.origin + window.location.pathname;
+document.getElementById('redirectBox').textContent = redirectUri;
+document.getElementById('redirectBox').addEventListener('click', ()=>{
+  navigator.clipboard?.writeText(redirectUri);
+  const box = document.getElementById('redirectBox');
+  const old = box.textContent; box.textContent = 'Copied!';
+  setTimeout(()=>box.textContent=old, 900);
+});
+
+const clientIdInput = document.getElementById('clientIdInput');
+clientIdInput.value = localStorage.getItem('gd_spotify_client_id') || '';
+clientIdInput.addEventListener('input', ()=> localStorage.setItem('gd_spotify_client_id', clientIdInput.value.trim()));
+
+const spotifyStatus = document.getElementById('spotifyStatus');
+let spotifyToken = localStorage.getItem('gd_spotify_token') || null;
+let spotifyTokenExpiry = parseInt(localStorage.getItem('gd_spotify_expiry') || '0', 10);
+let spotifyRefreshToken = localStorage.getItem('gd_spotify_refresh') || null;
+let spotifyIsPlaying = false;
+
+function b64url(buf){
+  return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+async function sha256(plain){
+  const data = new TextEncoder().encode(plain);
+  return await crypto.subtle.digest('SHA-256', data);
+}
+function randomString(len){
+  const arr = new Uint8Array(len);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, b=>('0'+b.toString(16)).slice(-2)).join('').slice(0,len);
+}
+
+document.getElementById('spotifyConnectBtn').addEventListener('click', async ()=>{
+  const clientId = clientIdInput.value.trim();
+  if(!clientId){ alert('Paste your Spotify Client ID first.'); return; }
+  const verifier = randomString(64);
+  localStorage.setItem('gd_spotify_verifier', verifier);
+  const challenge = b64url(await sha256(verifier));
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: 'code',
+    redirect_uri: redirectUri,
+    code_challenge_method: 'S256',
+    code_challenge: challenge,
+    scope: SPOTIFY_SCOPES
+  });
+  window.location.href = 'https://accounts.spotify.com/authorize?' + params.toString();
+});
+
+async function handleSpotifyRedirect(){
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('code');
+  if(!code) return;
+  const verifier = localStorage.getItem('gd_spotify_verifier');
+  const clientId = localStorage.getItem('gd_spotify_client_id');
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code, redirect_uri: redirectUri,
+    client_id: clientId, code_verifier: verifier
+  });
+  const res = await fetch('https://accounts.spotify.com/api/token', {
+    method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body
+  });
+  const data = await res.json();
+  if(data.access_token){
+    spotifyToken = data.access_token;
+    spotifyRefreshToken = data.refresh_token;
+    spotifyTokenExpiry = Date.now() + (data.expires_in*1000);
+    localStorage.setItem('gd_spotify_token', spotifyToken);
+    localStorage.setItem('gd_spotify_refresh', spotifyRefreshToken);
+    localStorage.setItem('gd_spotify_expiry', spotifyTokenExpiry);
+    spotifyStatus.textContent = 'Connected';
+    spotifyStatus.classList.add('connected');
+  }
+  window.history.replaceState({}, document.title, redirectUri);
+}
+handleSpotifyRedirect();
+if(spotifyToken && Date.now() < spotifyTokenExpiry){
+  spotifyStatus.textContent = 'Connected';
+  spotifyStatus.classList.add('connected');
+}
+
+async function ensureSpotifyToken(){
+  if(spotifyToken && Date.now() < spotifyTokenExpiry - 30000) return spotifyToken;
+  if(!spotifyRefreshToken) return null;
+  const clientId = localStorage.getItem('gd_spotify_client_id');
+  const body = new URLSearchParams({ grant_type:'refresh_token', refresh_token: spotifyRefreshToken, client_id: clientId });
+  const res = await fetch('https://accounts.spotify.com/api/token', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body });
+  const data = await res.json();
+  if(data.access_token){
+    spotifyToken = data.access_token;
+    spotifyTokenExpiry = Date.now() + (data.expires_in*1000);
+    localStorage.setItem('gd_spotify_token', spotifyToken);
+    localStorage.setItem('gd_spotify_expiry', spotifyTokenExpiry);
+    return spotifyToken;
+  }
+  return null;
+}
+
+async function spotifyApi(path, method='GET', qs=''){
+  const token = await ensureSpotifyToken();
+  if(!token){ spotifyStatus.textContent='Not connected'; spotifyStatus.classList.remove('connected'); return null; }
+  const res = await fetch(`https://api.spotify.com/v1/me/player${path}${qs}`, {
+    method, headers:{ 'Authorization': 'Bearer '+token }
+  });
+  return res;
+}
+
+async function spotifyTogglePlay(){
+  spotifyIsPlaying = !spotifyIsPlaying;
+  await spotifyApi(spotifyIsPlaying ? '/play' : '/pause', 'PUT');
+}
+let lastVolCallTime = 0;
+async function spotifySetVolumeThrottled(percent){
+  const now = performance.now();
+  if(now - lastVolCallTime < 350) return;
+  lastVolCallTime = now;
+  await spotifyApi('/volume', 'PUT', `?volume_percent=${percent}`);
+}
+</script>
+</body>
+</html>
